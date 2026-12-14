@@ -30,10 +30,13 @@ jobs:
       - name: Pick a simulator
         run: |
           UDID="$(xcrun simctl list devices available -j | python3 -c '
-          import json,sys
+          import json,re,sys
           d=json.load(sys.stdin)["devices"]
-          ios=[(k,v) for k,v in d.items() if "iOS" in k]
-          ios.sort(key=lambda kv: [int(x) for x in kv[0].split("iOS-")[-1].split("-")])
+          ios=[]
+          for k,v in d.items():
+              m=re.search(r"SimRuntime\.iOS-(\d+)-(\d+)$", k)
+              if m: ios.append(((int(m.group(1)),int(m.group(2))),v))
+          ios.sort(key=lambda kv: kv[0])
           for rt,devs in reversed(ios):
               for dev in devs:
                   if dev["name"].startswith("iPhone"):
