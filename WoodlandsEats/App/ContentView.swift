@@ -127,6 +127,10 @@ struct ContentView: View {
             }
             hasFinishedLaunchSync = true
 
+            // v3.2: count this launch for the review gate, then diff the catalog for New in Town.
+            ReviewGateStore.recordLaunch()
+            await ingestNewSpots()
+
             // v1.7 Feature I: one-time orphan cleanup. After the restores
             // settle, drop any local placements / visits referencing
             // restaurants no longer in the catalog (dedup-merged or
@@ -172,6 +176,9 @@ struct ContentView: View {
             Task {
                 await tierStore.mergeFromCloud(via: cloudKit)
                 await visitedStore.mergeFromCloud(via: cloudKit)
+                // v3.2: the Pages catalog may have grown since launch.
+                await store.refreshFromRemoteIfStale()
+                await ingestNewSpots()
                 // v3.1: re-assert local notifications (iOS drops pending requests past a cap).
                 await NotificationScheduler.shared.rescheduleAll()
             }
@@ -196,8 +203,20 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showTipReminder) { TipReminderView() }
         // v3.1: a tapped local notification posts its stier:// route here.
+        // v3.2: so do Siri intents and stier:// deep links (WoodlandsEatsApp.onOpenURL).
         .onReceive(NotificationCenter.default.publisher(for: .stierOpenRoute)) { note in
-            if let url = note.object as? URL { routeNotification(url) }
+            if let url = note.object as? URL {
+                NotificationScheduler.pendingRoute = nil
+                routeNotification(url)
+            }
+        }
+        // v3.2: a Siri intent / notification that cold-launched the app; don't wait for the
+        // CloudKit restores at the end of .task.
+        .onAppear {
+            if let url = NotificationScheduler.pendingRoute {
+                NotificationScheduler.pendingRoute = nil
+                routeNotification(url)
+            }
         }
         // v3.1: explainer shown before the system notification prompt (value moment).
         .alert("Get a weekly nudge?", isPresented: $showNotifExplainer) {
@@ -226,6 +245,14 @@ struct ContentView: View {
             pendingPostCelebrationRank = current
             lastCelebratedRank = current.displayName
         }
+        // v3.2: a new S-tier pick is a happy moment for the (gated) review prompt.
+        .onChange(of: tierStore.lastNewSTierAt) { _, at in
+            guard at != nil, hasFinishedLaunchSync, celebratingRank == nil else { return }
+            Task {
+                try? await Task.sleep(for: .seconds(1.2))
+                if celebratingRank == nil { askForReviewIfEligible() }
+            }
+        }
         .sheet(item: $celebratingRank, onDismiss: handlePostCelebration) { rank in
             RankCelebrationView(rank: rank, placementCount: tierStore.placements.count)
         }
@@ -240,27 +267,59 @@ struct ContentView: View {
         guard let rank = pendingPostCelebrationRank else { return }
         pendingPostCelebrationRank = nil
 
-        switch rank {
-        case .critic where !hasSeenReviewPrompt:
-            // Apple's native review prompt. Cap of 3/year is enforced
-            // by the OS so even if we miscount, users aren't spammed.
-            requestReview()
-            hasSeenReviewPrompt = true
-        default:
-            break
-        }
+        // v3.2: any rank-up (Foodie at 5 and above) is a happy moment; ReviewGate applies the
+        // house 5.6.3 rule (2nd+ launch, 2+ days, 5+ ranks, once per version, 120-day floor).
+        if rank != .newcomer { askForReviewIfEligible() }
+    }
+
+    /// v3.2: the only path to the App Store rating prompt.
+    private func askForReviewIfEligible() {
+        guard ReviewGateStore.isEligible(rankedCount: tierStore.rankedCount) else { return }
+        ReviewGateStore.recordAsked()
+        hasSeenReviewPrompt = true
+        requestReview()
+    }
+
+    /// v3.2 New in Town: stamp spots this device hasn't seen and queue the alert for a new batch.
+    @MainActor
+    private func ingestNewSpots() async {
+        let added = NewSpotsStore.ingest(catalogIDs: store.catalogIDs)
+        store.refreshNewSpots()
+        guard !added.isEmpty else { return }
+        let addedSet = Set(added)
+        let visible = store.restaurants.filter { addedSet.contains($0.id) && !store.confirmedClosedIDs.contains($0.id) }
+        guard !visible.isEmpty else { return }
+        await NotificationScheduler.shared.announceNewSpots(count: visible.count, sampleName: visible.first?.name)
     }
 
     /// v3.1: route a tapped local notification (stier://…) to the right tab / sheet.
+    /// v3.2: also the single router for Siri/App Intents and stier:// deep links
+    /// (nightout, new, community, mytiers, search?q=).
     private func routeNotification(_ url: URL) {
-        switch url.absoluteString {
-        case NotificationScheduler.Route.nightOut.rawValue:
+        guard url.scheme == "stier" else { return }
+        switch url.host {
+        case "nightout":
             tabRouter.selectedTab = .map
             tabRouter.pendingNightOut = true
-        case NotificationScheduler.Route.community.rawValue:
+        case "community":
             tabRouter.selectedTab = .community
-        case NotificationScheduler.Route.newSpots.rawValue:
+        case "new":
             tabRouter.selectedTab = .browse
+            tabRouter.pendingNewSpots = true
+        case "mytiers":
+            tabRouter.selectedTab = .myTiers
+        case "search":
+            let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "q" })?.value ?? ""
+            tabRouter.selectedTab = .browse
+            store.filter.searchText = q
+            // A clear name hit ("Find Goode Company in S-Tier Eats") opens the restaurant itself.
+            let catalog = store.restaurants.filter { !store.confirmedClosedIDs.contains($0.id) }
+            if let best = SearchMatcher.ranked(catalog, query: q).first,
+               SearchMatcher.normalize(best.name).hasPrefix(SearchMatcher.normalize(q)),
+               !SearchMatcher.normalize(q).isEmpty {
+                deepLinkedRestaurant = best
+            }
         default:
             break
         }

@@ -30,6 +30,8 @@ final class RestaurantStore {
     /// coords). Until Pages is set up this 404s harmlessly and we fall back to
     /// the bundled seed.
     private let remoteURL = URL(string: "https://compo-cf.github.io/woodlands-eats/Restaurants.json")!
+    // v3.2: the Pages file went live with 3.2 (docs/Restaurants.json on main). CatalogGuard
+    // rejects a truncated or shrunken file so a bad push can't wipe the catalog.
 
     private var cacheURL: URL {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -63,7 +65,22 @@ final class RestaurantStore {
 
     private func merge() {
         restaurants = seedRestaurants + liveRestaurants
+        haystackCache = [:]
     }
+
+    /// v3.2 New in Town: spots first seen on this device in the last 30 days, newest first,
+    /// closed spots excluded. Refreshed by `refreshNewSpots()` after each catalog ingest.
+    private(set) var newSpots: [Restaurant] = []
+
+    @MainActor
+    func refreshNewSpots(now: Date = .now) {
+        let ids = NewSpotsStore.load().recentIDs(now: now)
+        let byID = Dictionary(restaurants.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+        newSpots = ids.compactMap { byID[$0] }.filter { !confirmedClosedIDs.contains($0.id) }
+    }
+
+    /// v3.2: IDs of the seed catalog + live additions, for the New in Town tracker.
+    var catalogIDs: [UUID] { restaurants.map(\.id) }
 
     /// Pull admin-approved community additions from CloudKit and merge them in.
     @MainActor
@@ -72,21 +89,41 @@ final class RestaurantStore {
         merge()
     }
 
+    /// v3.2: last successful remote catalog check, so foreground refreshes stay cheap.
+    @ObservationIgnored private var lastRemoteCheck: Date?
+
+    /// v3.2: foreground path. Re-fetches the Pages catalog at most every 6 hours.
+    @MainActor
+    func refreshFromRemoteIfStale(maxAge: TimeInterval = 6 * 3600) async {
+        if let last = lastRemoteCheck, Date().timeIntervalSince(last) < maxAge { return }
+        await refreshFromRemote()
+    }
+
+    /// v3.2: ETag of the cached remote catalog, so an unchanged file costs a 304, not 2.6 MB.
+    private static let etagKey = "WoodlandsEats.catalogETag"
+
     @MainActor
     func refreshFromRemote() async {
+        lastRemoteCheck = Date()
         var request = URLRequest(url: remoteURL)
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.timeoutInterval = 10
+        request.timeoutInterval = 15
+        let haveCache = FileManager.default.fileExists(atPath: cacheURL.path)
+        if haveCache, let etag = UserDefaults.standard.string(forKey: Self.etagKey) {
+            request.setValue(etag, forHTTPHeaderField: "If-None-Match")
+        }
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse,
-                  http.statusCode == 200,
-                  let decoded = Self.decode(data),
-                  !decoded.isEmpty
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return }
+            // Decode off the main actor: ~4.7K rows.
+            let decoded = await Task.detached(priority: .utility) { Self.decode(data) }.value
+            guard let decoded,
+                  CatalogGuard.accepts(remoteCount: decoded.count, currentCount: seedRestaurants.count)
             else { return }
             seedRestaurants = decoded
             merge()
             try? data.write(to: cacheURL, options: .atomic)
+            UserDefaults.standard.set(http.value(forHTTPHeaderField: "ETag"), forKey: Self.etagKey)
         } catch {
             // Offline or fetch failed — keep the local data from loadLocalFirst().
         }
@@ -97,7 +134,9 @@ final class RestaurantStore {
     }
 
     var filteredRestaurants: [Restaurant] {
-        restaurants.filter { r in
+        // v3.2: forgiving search (accents, punctuation, dishes, area, address).
+        let words = SearchMatcher.tokens(filter.searchText)
+        return restaurants.filter { r in
             // v1.5: drop admin-confirmed-closed spots from discovery
             // surfaces. They stay in `restaurants` so My Tiers + the
             // Detail page (reachable via deep link or My Tiers) keep
@@ -114,16 +153,23 @@ final class RestaurantStore {
             if !filter.selectedPrices.isEmpty && !filter.selectedPrices.contains(r.priceTier) {
                 return false
             }
-            if !filter.searchText.isEmpty {
-                let q = filter.searchText
-                let matchesName = r.name.localizedCaseInsensitiveContains(q)
-                let matchesCuisine = r.cuisines.contains {
-                    $0.displayName.localizedCaseInsensitiveContains(q)
-                }
-                if !matchesName && !matchesCuisine { return false }
+            if !words.isEmpty,
+               !SearchMatcher.matches(haystack: haystack(for: r), words: words) {
+                return false
             }
             return true
         }
+    }
+
+    /// v3.2: normalized search text per restaurant, built lazily and reused across
+    /// keystrokes (SearchMatcher). Cleared whenever the catalog changes.
+    @ObservationIgnored private var haystackCache: [UUID: String] = [:]
+
+    private func haystack(for r: Restaurant) -> String {
+        if let hit = haystackCache[r.id] { return hit }
+        let h = SearchMatcher.haystack(for: r)
+        haystackCache[r.id] = h
+        return h
     }
 
     var restaurantsSortedByDistance: [Restaurant] {

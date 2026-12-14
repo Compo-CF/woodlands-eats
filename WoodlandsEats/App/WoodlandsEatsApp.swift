@@ -167,6 +167,10 @@ struct WoodlandsEatsApp: App {
                             // v3.1.1: Valentine In-App Event card → Date Night Tiers board.
                             tabRouter.selectedTab = .community
                             tabRouter.pendingDateNight = true
+                        } else if url.scheme == "stier",
+                                  ["nightout", "new", "community", "mytiers", "search"].contains(url.host ?? "") {
+                            // v3.2: app routes shared with notifications + Siri (ContentView router).
+                            NotificationCenter.default.post(name: .stierOpenRoute, object: url)
                         } else if let lid = parseListID(from: url) {
                             listLinkID = lid
                         } else if let id = parseFriendTierID(from: url) {

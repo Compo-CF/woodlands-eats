@@ -105,9 +105,15 @@ final class TierListStore {
     func isRanked(_ id: UUID) -> Bool { placements[id] != nil }
 
     func setTier(_ tier: Tier, for id: UUID) {
+        let previous = placements[id]
         placements[id] = tier
         save()
+        // v3.2: a fresh S-tier pick is a "happy moment" ContentView may use for the review prompt.
+        if tier == .s, previous != .s { lastNewSTierAt = .now }
     }
+
+    /// v3.2: set when the user moves a spot into S tier (not on restore/merge).
+    private(set) var lastNewSTierAt: Date?
 
     func removeTier(for id: UUID) {
         placements[id] = nil

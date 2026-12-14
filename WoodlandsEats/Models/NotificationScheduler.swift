@@ -40,7 +40,7 @@ final class NotificationScheduler: NSObject, UNUserNotificationCenterDelegate {
 
     enum Kind: String, CaseIterable {
         case nightOut        // A1 — weekly "plan a night out"      (implemented)
-        case newSpots        // A2 — new openings (catalog diff)    (TODO)
+        case newSpots        // A2 — new openings (catalog diff)    (v3.2)
         case weeklyCheckIn   // A3 — "rank where you ate"           (TODO)
         case lapsed          // A4 — re-engagement                  (TODO)
 
@@ -52,7 +52,7 @@ final class NotificationScheduler: NSObject, UNUserNotificationCenterDelegate {
         var title: String {
             switch self {
             case .nightOut:      return "Where to tonight?"
-            case .newSpots:      return "New in The Woodlands"
+            case .newSpots:      return "New in Town"
             case .weeklyCheckIn: return "Been out this week?"
             case .lapsed:        return "The scene moved while you were gone"
             }
@@ -122,7 +122,7 @@ final class NotificationScheduler: NSObject, UNUserNotificationCenterDelegate {
         guard allowed else { return }
 
         if isEnabled(.nightOut) { await scheduleNightOut() }
-        // TODO A2: if isEnabled(.newSpots)      { await scheduleNewSpots() }       // catalog-diff after an update
+        if isEnabled(.newSpots) { await scheduleNewSpots() }   // v3.2 A2: one-shot, re-asserted until it fires
         // TODO A3: if isEnabled(.weeklyCheckIn) { await scheduleWeeklyCheckIn() }  // suppress if ranked in last 3 days
         // TODO A4: if isEnabled(.lapsed)        { await scheduleLapsed() }         // fire only after 10 idle days
     }
@@ -146,6 +146,60 @@ final class NotificationScheduler: NSObject, UNUserNotificationCenterDelegate {
 
         let request = UNNotificationRequest(identifier: kind.identifier, content: content, trigger: trigger)
         try? await center.add(request)
+    }
+
+    // MARK: - A2: new spots (v3.2)
+
+    private static let newSpotsFireAtKey = "notif.newSpots.fireAt"
+    private static let newSpotsBodyKey = "notif.newSpots.body"
+
+    /// Queue the "New in Town" alert after the catalog grew. Fires at the next 11:30 am that is
+    /// at least 2 hours away (lunch-planning time). A later batch before it fires replaces it.
+    func announceNewSpots(count: Int, sampleName: String?, now: Date = .now) async {
+        guard count > 0 else { return }
+        let body = Self.newSpotsBody(count: count, sampleName: sampleName)
+        let fireAt = Self.nextNewSpotsFireDate(after: now)
+        defaults.set(fireAt.timeIntervalSince1970, forKey: Self.newSpotsFireAtKey)
+        defaults.set(body, forKey: Self.newSpotsBodyKey)
+        await rescheduleAll()
+    }
+
+    static func newSpotsBody(count: Int, sampleName: String?) -> String {
+        switch (count, sampleName) {
+        case (1, let name?): return "\(name) just landed in S-Tier Eats. Be the first to rank it."
+        case (_, let name?): return "\(name) and \(count - 1) more new spot\(count == 2 ? "" : "s") just landed. Rank them."
+        default:             return "\(count) new spot\(count == 1 ? "" : "s") just landed. Rank them."
+        }
+    }
+
+    /// Next 11:30 local that is at least 2 hours after `date`.
+    static func nextNewSpotsFireDate(after date: Date, calendar: Calendar = .current) -> Date {
+        let earliest = date.addingTimeInterval(2 * 3600)
+        var comps = calendar.dateComponents([.year, .month, .day], from: earliest)
+        comps.hour = 11; comps.minute = 30
+        let sameDay = calendar.date(from: comps) ?? earliest
+        if sameDay >= earliest { return sameDay }
+        return calendar.date(byAdding: .day, value: 1, to: sameDay) ?? earliest
+    }
+
+    private func scheduleNewSpots() async {
+        guard let t = defaults.object(forKey: Self.newSpotsFireAtKey) as? Double,
+              let body = defaults.string(forKey: Self.newSpotsBodyKey) else { return }
+        let fireAt = Date(timeIntervalSince1970: t)
+        guard fireAt > .now else {
+            defaults.removeObject(forKey: Self.newSpotsFireAtKey)
+            defaults.removeObject(forKey: Self.newSpotsBodyKey)
+            return
+        }
+        let kind = Kind.newSpots
+        let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: fireAt)
+        let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
+        let content = UNMutableNotificationContent()
+        content.title = kind.title
+        content.body = body
+        content.sound = .default
+        content.userInfo = ["route": kind.route.rawValue]
+        try? await center.add(UNNotificationRequest(identifier: kind.identifier, content: content, trigger: trigger))
     }
 
     // MARK: - Tap handling → deep link

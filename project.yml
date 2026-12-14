@@ -179,6 +179,10 @@ targets:
         # arrive — if not, the aps-environment likely needs to be forced
         # to "production" here.
         aps-environment: development
+    # v3.2: first unit-test target (pure logic: search, review gate, catalog guard, New in Town).
+    scheme:
+      testTargets:
+        - WoodlandsEatsTests
     settings:
       base:
         PRODUCT_NAME: WoodlandsEats
@@ -195,3 +199,28 @@ targets:
         PROVISIONING_PROFILE_SPECIFIER: "$(STIER_APP_PROFILE)"
         # Fallback for manual Xcode archives; scripts/testflight.sh overrides it with the commit count.
         CURRENT_PROJECT_VERSION: "95"
+
+  # v3.2: unit tests for the pure-logic files, compiled straight into the bundle (no app host, so
+  # no CloudKit/Firebase/AdMob start-up and no signing). Add a file here when it gains tests.
+  # Run by .github/workflows/ios-test.yml on a simulator.
+  WoodlandsEatsTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: WoodlandsEatsTests
+      - path: WoodlandsEats/Models/SearchMatcher.swift
+      - path: WoodlandsEats/Models/ReviewGate.swift
+      - path: WoodlandsEats/Models/NewSpotsTracker.swift
+      - path: WoodlandsEats/Models/CatalogGuard.swift
+      - path: WoodlandsEats/Models/NotificationScheduler.swift
+      - path: WoodlandsEats/Models/Restaurant.swift
+      - path: WoodlandsEats/Models/Enums.swift
+      - path: WoodlandsEats/Intents/STierIntents.swift
+      - path: WoodlandsEats/Resources/Restaurants.json
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.compofelice.WoodlandsEatsTests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: 7H5T5AR2X5

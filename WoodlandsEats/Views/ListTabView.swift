@@ -26,6 +26,8 @@ struct ListTabView: View {
 
     /// v2.2: presents the "Plan a Night Out" decision sheet.
     @State private var showNightOut = false
+    /// v3.2: presents New in Town (shelf tap, stier://new, Siri).
+    @State private var showNewInTown = false
 
     var body: some View {
         @Bindable var store = store
@@ -39,6 +41,13 @@ struct ListTabView: View {
                         .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
                         .listRowSeparator(.hidden)
                         .buttonStyle(.plain)
+                    // v3.2 New in Town shelf (hidden while searching/filtering).
+                    if !store.newSpots.isEmpty, !store.filter.isActive {
+                        NewInTownShelf(spots: store.newSpots,
+                                       rankedIDs: Set(tierStore.placements.keys)) { showNewInTown = true }
+                            .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 8, trailing: 12))
+                            .listRowSeparator(.hidden)
+                    }
                 }
                 ForEach(sorted) { r in
                     NavigationLink(value: r) {
@@ -94,6 +103,14 @@ struct ListTabView: View {
             // v2.2: plan a night out.
             .sheet(isPresented: $showNightOut) {
                 NightOutView()
+            }
+            .sheet(isPresented: $showNewInTown) {
+                NewInTownView()
+            }
+            .onChange(of: tabRouter.pendingNewSpots, initial: true) { _, pending in
+                guard pending else { return }
+                tabRouter.pendingNewSpots = false
+                showNewInTown = true
             }
             .toolbar {
                 // v1.5: rank-icon shortcut to Profile. Hidden for

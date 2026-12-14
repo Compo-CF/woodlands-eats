@@ -28,4 +28,8 @@ final class TabRouter {
     var pendingBestOf = false
     /// v3.1.1: set by the Date Night Tiers deep link (stier://datenight, Valentine In-App Event).
     var pendingDateNight = false
+    /// v3.2: set by stier://new (New in Town alert, Siri). ListTabView presents the shelf.
+    var pendingNewSpots = false
+    /// v3.2: set by the Siri "find a restaurant" intent; ContentView opens its detail sheet.
+    var pendingRestaurantID: UUID?
 }

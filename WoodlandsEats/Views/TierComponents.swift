@@ -11,6 +11,9 @@ struct TierBadge: View {
             .foregroundStyle(.white)
             .frame(width: size, height: size)
             .background(tier.color, in: RoundedRectangle(cornerRadius: size * 0.28))
+            // v3.2: VoiceOver reads "S tier" instead of the bare letter.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(tier.label) tier")
     }
 }
 
@@ -42,7 +45,13 @@ struct TierPicker: View {
                         )
                 }
                 .buttonStyle(.plain)
+                // v3.2: meaningful VoiceOver ("S tier, Elite — always worth it, selected").
+                .accessibilityLabel("\(tier.label) tier, \(tier.blurb)")
+                .accessibilityAddTraits(current == tier ? .isSelected : [])
+                .accessibilityHint(current == tier ? "Double-tap to remove your ranking." : "Double-tap to rank it \(tier.label) tier.")
             }
         }
+        // v3.2: light haptic whenever the user sets, changes or clears a tier.
+        .sensoryFeedback(.selection, trigger: current)
     }
 }

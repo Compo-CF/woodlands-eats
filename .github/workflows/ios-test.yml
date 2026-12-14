@@ -1,0 +1,54 @@
+name: ios-test
+# v3.2: unit tests (WoodlandsEatsTests) on a simulator. Runs on pushes to release branches.
+#   gh workflow run ios-test.yml -R Compo-CF/woodlands-eats --ref v3.2   (needs the file on main for dispatch)
+on:
+  push:
+    branches: ["v3.*"]
+  workflow_dispatch: {}
+concurrency:
+  group: ios-test-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          X="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)"
+          [ -n "$X" ] || X="$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          sudo xcode-select -s "$X"
+          xcodebuild -version
+
+      - name: Generate project
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+
+      - name: Pick a simulator
+        run: |
+          UDID="$(xcrun simctl list devices available -j | python3 -c '
+          import json,sys
+          d=json.load(sys.stdin)["devices"]
+          ios=[(k,v) for k,v in d.items() if "iOS" in k]
+          ios.sort(key=lambda kv: [int(x) for x in kv[0].split("iOS-")[-1].split("-")])
+          for rt,devs in reversed(ios):
+              for dev in devs:
+                  if dev["name"].startswith("iPhone"):
+                      print(dev["udid"]); sys.exit(0)
+          ')"
+          [ -n "$UDID" ] || { xcrun simctl list devices available; exit 1; }
+          echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
+
+      - name: Test
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project WoodlandsEats.xcodeproj -scheme WoodlandsEats \
+            -destination "id=$SIM_UDID" \
+            -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee build-test.log | grep -E "Test Case|error:|failed|passed|Executed" || true
+          grep -q "\*\* TEST SUCCEEDED \*\*" build-test.log || { grep -E "error:|XCTAssert|failed" build-test.log | head -60; exit 1; }

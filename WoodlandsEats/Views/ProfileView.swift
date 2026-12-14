@@ -89,6 +89,8 @@ struct ProfileView: View {
     @State private var showAppTour = false
     /// v3.1: local weekly Night Out reminder toggle (see NotificationScheduler).
     @AppStorage(NotificationScheduler.Kind.nightOut.defaultsKey) private var nightOutReminder = true
+    /// v3.2: local "New in Town" alert when the catalog gains spots (NotificationScheduler A2).
+    @AppStorage(NotificationScheduler.Kind.newSpots.defaultsKey) private var newSpotsAlerts = true
     @State private var preferredDeliveryApp: DeliveryApp?
     // Build 22: a tap on Save name / Request Foodie Pro with an empty name
     // surfaces this alert string instead of being silently disabled. Apple
@@ -834,6 +836,18 @@ struct ProfileView: View {
             }
             .disabled(notifications.authorization == .denied)
             .onChange(of: nightOutReminder) { _, on in
+                Task {
+                    if on { await NotificationScheduler.shared.requestAuthorization() }
+                    else { await NotificationScheduler.shared.rescheduleAll() }
+                }
+            }
+
+            // v3.2: New in Town alert (local, from the catalog diff).
+            Toggle(isOn: $newSpotsAlerts) {
+                Label("New in Town alerts", systemImage: "sparkles")
+            }
+            .disabled(notifications.authorization == .denied)
+            .onChange(of: newSpotsAlerts) { _, on in
                 Task {
                     if on { await NotificationScheduler.shared.requestAuthorization() }
                     else { await NotificationScheduler.shared.rescheduleAll() }
