@@ -70,3 +70,23 @@ Firestore and rules: **no changes in 3.2.** The remote catalog is a static Pages
 Android twin for 3.2: forgiving search is ported in the same pass (small). New in Town and the review gate are listed under C1.
 
 Release gates (Anthony): device-check light/dark plus the 3.2 features on TestFlight, then an `approvals.md` line, then submit. Play production stays with Anthony.
+
+## 4. Status (2026-12-14)
+- **Built on `v3.2`:** commits 2a2aead + CI fix. `ios-test` workflow: **26 unit tests green** (SearchMatcher, ReviewGate, NewSpotsTracker, CatalogGuard + bundled-catalog integrity, consensus thresholds, New in Town copy and fire time, Siri search URL). The test target compiles the pure-logic files directly (no app host, so no CloudKit/Firebase start-up on the simulator).
+- **Live catalog channel ON:** `docs/Restaurants.json` published on `main` (d3975ca); `https://compo-cf.github.io/woodlands-eats/Restaurants.json` serves 4,703 spots with an ETag.
+- **Android (`main` 987bdfd):** forgiving search ported (`data/SearchMatcher.kt`) + first JVM tests in CI, green. Not released (no versionCode bump).
+
+### Runbook: adding new spots (no app release)
+1. Add or fix rows in `WoodlandsEats/Resources/Restaurants.json` on the release branch (one indented block per restaurant, new UUIDs, run `scripts/service_area.py` / `retag_areas.py` as usual).
+2. Copy the same file to `docs/Restaurants.json` on **`main`** and push. iOS picks it up on next launch, or within 6 h on foreground (ETag check). 3.2+ devices see the spots under **New in Town** and get the 11:30 alert.
+3. Never publish a file under 90% of the current count (CatalogGuard rejects it on 3.2+, but older versions have no guard). Removals of more than 10% must ship inside an app release.
+4. Copy to Android `app/src/main/assets/restaurants.json` too (Android has no remote catalog until C1).
+
+### Android still owes for 3.2 parity (C1)
+- New in Town: remote catalog fetch (same URL, same guard), seen-ID diff in DataStore, Browse shelf, `WorkManager` or `AlarmManager` alert at 11:30, `stier://new` deep link.
+- Review gate: Play In-App Review API behind the same rule (2nd+ launch, 2+ days, 5+ ranks, once per version, 120-day floor).
+- Siri equivalent: static App Shortcuts (`shortcuts.xml`: Plan a Night Out, My Tiers, New in Town, Search).
+- Tier picker TalkBack labels ("S tier, Elite") + haptic.
+
+### Data notes found during the audit
+- Some rows carry an `area` that disagrees with the street address (e.g. "3rd Coast BBQ", Spring TX 77386, tagged `atascocita`): nearest-centroid tagging. Worth a `retag_areas.py` pass against the address city before the next catalog push.
