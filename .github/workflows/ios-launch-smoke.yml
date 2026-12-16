@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ref: ["${{ github.ref_name }}", "v3.1.1"]
+        ref: ["${{ github.ref_name }}"]
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -59,9 +59,14 @@ jobs:
           mkdir -p out
           xcrun simctl spawn "$SIM_UDID" log stream --style compact --predicate 'process == "WoodlandsEats"' > out/app-log.txt 2>&1 &
           xcrun simctl install "$SIM_UDID" "$APP"
-          for n in 1 2; do
+          W="xcrun simctl spawn $SIM_UDID defaults write $BID"
+          # 1: fresh install as installed (terms screen) / 2: terms accepted (onboarding) /
+          # 3: onboarding done (main UI + all launch work) / 4: relaunch.
+          for n in 1 2 3 4; do
+            [ $n = 2 ] && $W WoodlandsEats.hasAcceptedEULA -bool YES
+            [ $n = 3 ] && $W WoodlandsEats.hasCompletedOnboarding -bool YES
             xcrun simctl launch --terminate-running-process "$SIM_UDID" $BID | tee -a out/launch.txt
-            sleep 50
+            sleep 45
             xcrun simctl io "$SIM_UDID" screenshot out/launch$n.png || true
             if xcrun simctl spawn "$SIM_UDID" launchctl list | grep -q "UIKitApplication:$BID"; then
               echo "launch $n: ALIVE" | tee -a out/result.txt
