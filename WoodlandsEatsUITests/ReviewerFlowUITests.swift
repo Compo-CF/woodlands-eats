@@ -9,6 +9,8 @@ final class ReviewerFlowUITests: XCTestCase {
 
     override func setUp() {
         continueAfterFailure = false
+        // Start on Browse, never the Map: ~4,700 map pins time out XCUITest's UI snapshots.
+        app.launchArguments += ["-UITestStartTab", "browse"]
     }
 
     private func alive(_ step: String, file: StaticString = #filePath, line: UInt = #line) {
@@ -51,7 +53,7 @@ final class ReviewerFlowUITests: XCTestCase {
             if tap(app.buttons, label, timeout: 1) { allowSystemAlerts() }
         }
 
-        for tab in ["Browse", "My Tiers", "Community", "Profile", "Map"] {
+        for tab in ["Browse", "My Tiers", "Community", "Profile"] {   // never Map (see setUp)
             if tap(app.tabBars.buttons, tab, timeout: 5) || tap(app.buttons, tab, timeout: 2) {
                 sleep(3); allowSystemAlerts(); alive("tab \(tab)")
             }

@@ -19,7 +19,10 @@ enum AppTab: Hashable {
 /// sidesteps that ambiguity cleanly on iOS 17+.
 @Observable
 final class TabRouter {
-    var selectedTab: AppTab = .map
+    /// UI tests pass `-UITestStartTab browse` (the launch argument lands in UserDefaults) to start
+    /// off the Map: its ~4,700 pins make the accessibility tree too big for XCUITest queries.
+    /// Without the argument (every real launch) the app opens on the Map as before.
+    var selectedTab: AppTab = UserDefaults.standard.string(forKey: "UITestStartTab") == "browse" ? .browse : .map
     /// v3.1: set by a tapped "Night Out" notification (stier://nightout). MapTabView observes it
     /// and presents the Plan-a-Night-Out sheet, then resets it to false.
     var pendingNightOut = false
