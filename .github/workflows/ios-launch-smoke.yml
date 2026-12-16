@@ -1,0 +1,82 @@
+name: ios-launch-smoke
+# 3.2 (215) was rejected 2.1 "crashed after the initial launch". This mimics App Review:
+# Release build, fresh install on the newest iOS simulator, launch twice, collect crash reports.
+# Runs the branch under test AND the live v3.1.1 as a baseline.
+on:
+  push:
+    branches: ["v3.*"]
+    paths: [".github/workflows/ios-launch-smoke.yml", "WoodlandsEats/**", "project.yml"]
+  workflow_dispatch: {}
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: ["${{ github.ref_name }}", "v3.1.1"]
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}" }
+      - name: Select newest Xcode
+        run: |
+          X="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)"
+          [ -n "$X" ] || X="$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          sudo xcode-select -s "$X"; xcodebuild -version
+      - name: Generate project
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+      - name: Pick + boot a simulator
+        run: |
+          UDID="$(xcrun simctl list devices available -j | python3 -c '
+          import json,re,sys
+          d=json.load(sys.stdin)["devices"]; ios=[]
+          for k,v in d.items():
+              m=re.search(r"SimRuntime\.iOS-(\d+)-(\d+)$", k)
+              if m: ios.append(((int(m.group(1)),int(m.group(2))),k,v))
+          ios.sort(key=lambda t: t[0])
+          for rt,k,devs in reversed(ios):
+              for dev in devs:
+                  if dev["name"].startswith("iPhone"):
+                      print(dev["udid"]); print(k+" "+dev["name"], file=sys.stderr); sys.exit(0)
+          ')"
+          echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+      - name: Build Release for simulator (ad-hoc signed, entitlements kept)
+        run: |
+          set -o pipefail
+          xcodebuild build -project WoodlandsEats.xcodeproj -scheme WoodlandsEats \
+            -configuration Release -sdk iphonesimulator -destination "id=$SIM_UDID" \
+            -derivedDataPath dd -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- PROVISIONING_PROFILE_SPECIFIER= \
+            2>&1 | tee build.log | grep -E "error:|BUILD" || true
+          grep -q "BUILD SUCCEEDED" build.log
+      - name: Fresh install, launch twice
+        run: |
+          APP="$(ls -d dd/Build/Products/Release-iphonesimulator/*.app | head -1)"
+          BID=com.compofelice.WoodlandsEats
+          mkdir -p out
+          xcrun simctl spawn "$SIM_UDID" log stream --style compact --predicate 'process == "WoodlandsEats"' > out/app-log.txt 2>&1 &
+          xcrun simctl install "$SIM_UDID" "$APP"
+          for n in 1 2; do
+            xcrun simctl launch --terminate-running-process "$SIM_UDID" $BID | tee -a out/launch.txt
+            sleep 50
+            xcrun simctl io "$SIM_UDID" screenshot out/launch$n.png || true
+            if xcrun simctl spawn "$SIM_UDID" launchctl list | grep -q "UIKitApplication:$BID"; then
+              echo "launch $n: ALIVE" | tee -a out/result.txt
+            else
+              echo "launch $n: DEAD" | tee -a out/result.txt
+            fi
+            xcrun simctl terminate "$SIM_UDID" $BID || true
+            sleep 3
+          done
+          kill %1 || true
+          cp ~/Library/Logs/DiagnosticReports/*WoodlandsEats* out/ 2>/dev/null || true
+          find ~/Library/Logs/DiagnosticReports -name "*WoodlandsEats*" | head
+          for f in out/*.ips; do [ -f "$f" ] && head -c 6000 "$f"; done
+          grep -i -E "fatal|crash|exception|terminat" out/app-log.txt | head -40 || true
+          cat out/result.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "smoke-${{ matrix.ref }}", path: out }
