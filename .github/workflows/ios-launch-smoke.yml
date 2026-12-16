@@ -86,7 +86,11 @@ jobs:
         if: always()
         run: |
           set -o pipefail
-          xcrun simctl uninstall "$SIM_UDID" com.compofelice.WoodlandsEats || true
+          # Factory-fresh device: the launch step above wrote EULA/onboarding flags, and cfprefsd can
+          # keep them past an uninstall, which skipped the terms screen.
+          xcrun simctl shutdown "$SIM_UDID" || true
+          xcrun simctl erase "$SIM_UDID"
+          xcrun simctl boot "$SIM_UDID"; xcrun simctl bootstatus "$SIM_UDID" -b
           rm -f ~/Library/Logs/DiagnosticReports/*WoodlandsEats* || true
           xcodebuild test -project WoodlandsEats.xcodeproj -scheme WoodlandsEats \
             -configuration Release -destination "id=$SIM_UDID" -only-testing:WoodlandsEatsUITests \
