@@ -82,6 +82,21 @@ jobs:
           for f in out/*.ips; do [ -f "$f" ] && head -c 6000 "$f"; done
           grep -i -E "fatal|crash|exception|terminat" out/app-log.txt | head -40 || true
           cat out/result.txt
+      - name: Reviewer flow UI test (fresh install, taps through everything)
+        if: always()
+        run: |
+          set -o pipefail
+          xcrun simctl uninstall "$SIM_UDID" com.compofelice.WoodlandsEats || true
+          rm -f ~/Library/Logs/DiagnosticReports/*WoodlandsEats* || true
+          xcodebuild test -project WoodlandsEats.xcodeproj -scheme WoodlandsEats \
+            -configuration Release -destination "id=$SIM_UDID" -only-testing:WoodlandsEatsUITests \
+            -derivedDataPath dd2 -resultBundlePath out/ui.xcresult \
+            -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- PROVISIONING_PROFILE_SPECIFIER= \
+            2>&1 | tee ui.log | grep -E "error:|Test Case|failed|passed|Executed|crash|Crash" || true
+          mkdir -p out/crash; cp ~/Library/Logs/DiagnosticReports/*WoodlandsEats* out/crash/ 2>/dev/null || true
+          for f in out/crash/*; do [ -f "$f" ] && { echo "== $f"; head -c 12000 "$f"; }; done
+          grep -q "\*\* TEST SUCCEEDED \*\*" ui.log
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "smoke-${{ matrix.ref }}", path: out }

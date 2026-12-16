@@ -183,6 +183,7 @@ targets:
     scheme:
       testTargets:
         - WoodlandsEatsTests
+        - WoodlandsEatsUITests
     settings:
       base:
         PRODUCT_NAME: WoodlandsEats
@@ -222,5 +223,22 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.compofelice.WoodlandsEatsTests
         GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: 7H5T5AR2X5
+
+  # 2.1 crash hunt (3.2 rejection): taps through the fresh-install reviewer path on a simulator.
+  # Run by .github/workflows/ios-launch-smoke.yml.
+  WoodlandsEatsUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: WoodlandsEatsUITests
+    dependencies:
+      - target: WoodlandsEats
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.compofelice.WoodlandsEatsUITests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: WoodlandsEats
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: 7H5T5AR2X5

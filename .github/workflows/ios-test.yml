@@ -50,7 +50,7 @@ jobs:
           set -o pipefail
           xcodebuild test \
             -project WoodlandsEats.xcodeproj -scheme WoodlandsEats \
-            -destination "id=$SIM_UDID" \
+            -destination "id=$SIM_UDID" -only-testing:WoodlandsEatsTests \
             -skipPackagePluginValidation -skipMacroValidation \
             CODE_SIGNING_ALLOWED=NO \
             2>&1 | tee build-test.log | grep -E "Test Case|error:|failed|passed|Executed" || true
