@@ -18,13 +18,15 @@ packages:
   # Pinned to a major; minor updates auto-pulled.
   GoogleMobileAds:
     url: https://github.com/googleads/swift-package-manager-google-mobile-ads
-    from: "11.0.0"
+    # Pinned 2026-12-16 to what 3.2 (220) resolved; unpinned builds floated between releases.
+    exactVersion: "11.13.0"
   # v2.5 (Android migration, revived): Firebase SDK for the cross-platform
   # data layer (Firestore) that iOS + Android both read/write. FirebaseCore
   # (configure), FirebaseAuth (identity), FirebaseFirestore (data store).
   Firebase:
     url: https://github.com/firebase/firebase-ios-sdk
-    from: "11.0.0"
+    # Pinned 2026-12-16 to what 3.2 (220) resolved.
+    exactVersion: "11.15.0"
 
 settings:
   base:
