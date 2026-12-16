@@ -20,7 +20,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   testflight:
-    runs-on: xcode-27
+    # 3.2 (215) built with Xcode 27.2 was rejected 2.1 (crash after launch, unreproduced on the
+    # iOS 27.2 simulator). Back to the Xcode 26 toolchain that built the live 3.1.1 (206).
+    runs-on: macos-26
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
@@ -29,7 +31,7 @@ jobs:
 
       - name: Select newest Xcode
         run: |
-          X="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)"
+          X="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"
           [ -n "$X" ] || X="$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
           sudo xcode-select -s "$X"
           xcodebuild -version
@@ -84,3 +86,10 @@ jobs:
         run: |
           security delete-keychain "$RUNNER_TEMP/ci.keychain-db" 2>/dev/null || true
           rm -f ~/.asc/AuthKey.p8
+
+      - name: Record resolved package versions (to pin them next)
+        if: always()
+        run: |
+          find . "$HOME/Library/Developer/Xcode/DerivedData" -name Package.resolved -path "*swiftpm*" 2>/dev/null | head -3 | while read f; do
+            echo "== $f"; python3 -c "import json,sys;d=json.load(open(sys.argv[1]));[print(p.get('identity'),p['state'].get('version') or p['state'].get('revision')) for p in d.get('pins',[])]" "$f"; done
+
